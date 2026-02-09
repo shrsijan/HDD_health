@@ -4,16 +4,28 @@ import csv
 import os
 import sys
 
-def run_cmd(cmd):
-    result = subprocess.run(
+def run_cmd_live(cmd, outfile=None):
+    process = subprocess.Popen(
         cmd,
         shell=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
         encoding="utf-8",
         errors="replace"
     )
-    return result.stdout + result.stderr
+
+    collected_output = []
+
+    for line in process.stdout:
+        print(line, end="")            # live terminal output
+        collected_output.append(line)
+        if outfile:
+            outfile.write(line)
+            outfile.flush()
+
+    process.wait()
+    return "".join(collected_output)
 
 def main():
     drive = input("Enter drive letter (example: E): ").strip().upper()
@@ -32,29 +44,34 @@ def main():
     info_csv = os.path.join(base_dir, "disk_info.csv")
 
     print("Running CHKDSK")
-    print("\n If prompted for volume label, enter the name for the drive\n")
+    print("If prompted, enter the volume label")
 
     chkdsk_cmd = f"chkdsk {drive_letter} /r"
-    chkdsk_output = run_cmd(chkdsk_cmd)
 
     with open(chkdsk_report, "w", encoding="utf-8") as f:
-        f.write(chkdsk_output)
+        chkdsk_output = run_cmd_live(chkdsk_cmd, outfile=f)
 
-    print(f"report saved to: {chkdsk_report}")
+    print(f"\nCHKDSK report saved to: {chkdsk_report}")
 
-    print("\n Collecting disk & system info")
+    print("Collecting disk & system info")
 
     info_commands = {
         "Get-PhysicalDisk": 'powershell -command "Get-PhysicalDisk | Format-List *"',
         "WMIC Disk Status": "wmic diskdrive get model,status,size,serialnumber",
         "Volume Info": f'powershell -command "Get-Volume -DriveLetter {drive}"',
-        "SMART Predict": 'powershell -command "Get-WmiObject -Namespace root\\wmi -Class MSStorageDriver_FailurePredictStatus"'
+        "SMART Predict": (
+            'powershell -command '
+            '"Get-WmiObject -Namespace root\\wmi '
+            '-Class MSStorageDriver_FailurePredictStatus | '
+            'Select InstanceName, PredictFailure"'
+        )
     }
 
     csv_rows = []
 
     for name, cmd in info_commands.items():
-        output = run_cmd(cmd)
+        print(f"\n{name}")
+        output = run_cmd_live(cmd)
         csv_rows.append({
             "Section": name,
             "Output": output.strip()
@@ -64,9 +81,9 @@ def main():
         writer = csv.DictWriter(csvfile, fieldnames=["Section", "Output"])
         writer.writeheader()
         writer.writerows(csv_rows)
-      
-    print(f"Disk info CSV is: {info_csv}")
-    print("\n Sakkiyo!")
-  
+
+    print(f"\nDisk info CSV saved to: {info_csv}")
+    print("\nSakkiyo!")
+
 if __name__ == "__main__":
     main()
